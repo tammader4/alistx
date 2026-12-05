@@ -1,0 +1,60 @@
+name: build
+
+on:
+  repository_dispatch:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        platform: [ubuntu-latest]
+        go-version: [ '1.21' ]
+    name: Build
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go-version }}
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - uses: benjlevesque/short-sha@v2.2
+        id: short-sha
+
+      - name: Fetch frontend
+        run: |
+          curl -L https://github.com/ykxVK8yL5L/alist-web/releases/latest/download/dist.tar.gz -o dist.tar.gz
+          tar -zxvf dist.tar.gz
+          rm -rf public/dist
+          mv -f dist public
+          rm -rf dist.tar.gz
+
+      - name: Resolve missing dependencies
+        run: |
+          # 2026-09-01 提交把 db 驱动换成纯 Go 的 glebarez/sqlite(配合 CGO=0)，
+          # 但 go.mod / go.sum 未同步更新，构建时 internal/bootstrap/db.go 报
+          # "no required module provides package github.com/glebarez/sqlite"。
+          # 这里让 Go 自行补齐依赖清单。
+          go get github.com/glebarez/sqlite@v1.11.0
+          go mod tidy
+
+      - name: Build Windows amd64
+        run: |
+          mkdir -p dist
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-w -s" -tags=jsoniter -o dist/alist-windows-amd64.exe .
+          cd dist
+          md5sum alist-windows-amd64.exe > md5.txt
+          cat md5.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: alist_${{ env.SHA }}
+          path: dist
